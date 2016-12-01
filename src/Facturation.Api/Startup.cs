@@ -1,0 +1,179 @@
+using System;
+using System.Collections.Generic;
+using Facturation.Data;
+using Facturation.Infrastructure;
+using Facturation.Infrastructure.DependencyInjection;
+using Facturation.Infrastructure.Messaging;
+using Facturation.Infrastructure.Search;
+using Facturation.Infrastructure.Security;
+using Facturation.Infrastructure.Storage;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+namespace Facturation.Api
+{
+    public class Startup
+    {
+        public Startup(IHostingEnvironment env)
+        {
+            IConfigurationBuilder builder = new ConfigurationBuilder()
+                .SetBasePath(env.ContentRootPath)
+                .AddJsonFile("appsettings.json", optional: true, reloadOnChange: true)
+                .AddJsonFile(string.Format("appsettings.{0}.json", env.EnvironmentName), optional: true)
+                .AddEnvironmentVariables();
+
+            Configuration = builder.Build();
+        }
+
+        public IConfigurationRoot Configuration { get; }
+
+        public void ConfigureServices(IServiceCollection services)
+        {
+            services.AddSingleton<IConfiguration>(Configuration);
+            services.AddAzureInfrastructure(Configuration);
+
+            ConfigureCaching(services);
+            ConfigureAuthentication(services);
+
+            services.AddApplicationInsightsTelemetry(Configuration);
+
+            services.AddResponseCaching();
+            services.AddMvc(options =>
+            {
+                options.CacheProfiles.Add("Default30", new CacheProfile { Duration = 30 });
+            });
+
+            services.AddAuthorization();
+
+            services.AddScoped<ClientRepository>(_ => RepositoryFactory.CreateClientRepository());
+            services.AddScoped<ProduitRepository>(_ => RepositoryFactory.CreateProduitRepository());
+            services.AddScoped<FactureRepository>(_ => RepositoryFactory.CreateFactureRepository());
+            services.AddScoped<DetailFactureRepository>(_ => RepositoryFactory.CreateDetailRepository());
+        }
+
+        public void Configure(IApplicationBuilder app, IHostingEnvironment env, ILoggerFactory loggerFactory)
+        {
+            loggerFactory.AddConsole(Configuration.GetSection("Logging"));
+            loggerFactory.AddDebug();
+
+            InitializeAzureResources(app.ApplicationServices);
+            ConfigureRepositoryFactory(app.ApplicationServices);
+
+            if (env.IsDevelopment())
+            {
+                app.UseDeveloperExceptionPage();
+            }
+
+            app.UseResponseCaching();
+            app.UseAuthentication();
+            app.UseMvc();
+        }
+
+        private void ConfigureCaching(IServiceCollection services)
+        {
+            string redisConnection = Configuration["Azure:RedisConnectionString"];
+            if (!string.IsNullOrEmpty(redisConnection))
+            {
+                services.AddDistributedRedisCache(options =>
+                {
+                    options.Configuration = redisConnection;
+                    options.InstanceName = "facturation:";
+                });
+            }
+            else
+            {
+                services.AddDistributedMemoryCache();
+            }
+        }
+
+        private void ConfigureAuthentication(IServiceCollection services)
+        {
+            string clientId = Configuration["AzureAd:ClientId"];
+            string tenantId = Configuration["AzureAd:TenantId"];
+            string clientSecret = Configuration["AzureAd:ClientSecret"];
+
+            if (!string.IsNullOrEmpty(clientId) && !string.IsNullOrEmpty(tenantId))
+            {
+                services
+                    .AddAuthentication(options =>
+                    {
+                        options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
+                        options.DefaultChallengeScheme = OpenIdConnectDefaults.AuthenticationScheme;
+                    })
+                    .AddCookie()
+                    .AddOpenIdConnect(options =>
+                    {
+                        options.ClientId = clientId;
+                        options.ClientSecret = clientSecret;
+                        options.Authority = "https://login.microsoftonline.com/" + tenantId;
+                        options.ResponseType = "code id_token";
+                        options.UseTokenLifetime = true;
+                    });
+            }
+            else
+            {
+                services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+                    .AddCookie();
+            }
+        }
+
+        private void ConfigureRepositoryFactory(IServiceProvider serviceProvider)
+        {
+            FacturationOptions options = new FacturationOptions();
+            Configuration.GetSection("Facturation").Bind(options);
+
+            if (string.IsNullOrEmpty(options.Provider))
+            {
+                options.Provider = Configuration["FACTURATION_PROVIDER"];
+            }
+
+            if (string.IsNullOrEmpty(options.Database))
+            {
+                options.Database = Configuration["FACTURATION_DBNAME"];
+            }
+
+            if (string.IsNullOrEmpty(options.ConnectionString))
+            {
+                options.ConnectionString = Configuration["FACTURATION_CONNECTIONSTRING"];
+            }
+
+            if (string.IsNullOrEmpty(options.ConnectionString) && !string.IsNullOrEmpty(options.ConnectionStringSecretName))
+            {
+                ISecretProvider secretProvider = serviceProvider.GetService<ISecretProvider>();
+                if (secretProvider != null)
+                {
+                    options.ConnectionString = secretProvider.GetSecretAsync(options.ConnectionStringSecretName).GetAwaiter().GetResult();
+                }
+            }
+
+            if (string.Equals(options.Provider, "InMemory", StringComparison.OrdinalIgnoreCase))
+            {
+                string databaseName = string.IsNullOrEmpty(options.Database) ? "Facturation" : options.Database;
+                RepositoryFactory.ConfigureInMemory(databaseName);
+                return;
+            }
+
+            if (string.IsNullOrEmpty(options.ConnectionString))
+            {
+                throw new InvalidOperationException("Configurer Facturation:ConnectionString ou Facturation:Provider=InMemory.");
+            }
+
+            RepositoryFactory.Configure(options.ConnectionString);
+        }
+
+        private static void InitializeAzureResources(IServiceProvider serviceProvider)
+        {
+            IEnumerable<IAzureInitializable> initializables = serviceProvider.GetServices<IAzureInitializable>();
+            foreach (IAzureInitializable initializable in initializables)
+            {
+                initializable.InitializeAsync().GetAwaiter().GetResult();
+            }
+        }
+    }
+}
