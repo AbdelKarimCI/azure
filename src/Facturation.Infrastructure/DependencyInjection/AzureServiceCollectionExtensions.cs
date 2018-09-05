@@ -1,5 +1,6 @@
-using Facturation.Infrastructure;
 using System;
+using System.Collections.Generic;
+using Facturation.Infrastructure.Audit;
 using Facturation.Infrastructure.Messaging;
 using Facturation.Infrastructure.Search;
 using Facturation.Infrastructure.Security;
@@ -53,21 +54,45 @@ namespace Facturation.Infrastructure.DependencyInjection
                 services.AddSingleton<IQueueDispatcher, NullQueueDispatcher>();
             }
 
-            if (!string.IsNullOrEmpty(options.ServiceBusNamespace) &&
-                !string.IsNullOrEmpty(options.ServiceBusTopic) &&
-                !string.IsNullOrEmpty(options.ServiceBusKeyName) &&
-                !string.IsNullOrEmpty(options.ServiceBusKey))
+            services.AddSingleton<IEventPublisher>(_ =>
             {
-                services.AddSingleton<IEventPublisher>(_ => new ServiceBusTopicPublisher(
-                    options.ServiceBusNamespace,
-                    options.ServiceBusTopic,
-                    options.ServiceBusKeyName,
-                    options.ServiceBusKey));
-            }
-            else
-            {
-                services.AddSingleton<IEventPublisher, NoopEventPublisher>();
-            }
+                var transports = new List<IEventPublisher>();
+
+                if (!string.IsNullOrEmpty(options.ServiceBusConnectionString) &&
+                    !string.IsNullOrEmpty(options.ServiceBusTopic))
+                {
+                    transports.Add(new ServiceBusTopicPublisher(options.ServiceBusConnectionString, options.ServiceBusTopic));
+                }
+                else if (!string.IsNullOrEmpty(options.ServiceBusNamespace) &&
+                         !string.IsNullOrEmpty(options.ServiceBusTopic) &&
+                         !string.IsNullOrEmpty(options.ServiceBusKeyName) &&
+                         !string.IsNullOrEmpty(options.ServiceBusKey))
+                {
+                    transports.Add(new ServiceBusTopicPublisher(
+                        options.ServiceBusNamespace,
+                        options.ServiceBusTopic,
+                        options.ServiceBusKeyName,
+                        options.ServiceBusKey));
+                }
+
+                if (!string.IsNullOrEmpty(options.EventGridTopicEndpoint) &&
+                    !string.IsNullOrEmpty(options.EventGridTopicKey))
+                {
+                    transports.Add(new EventGridPublisher(options.EventGridTopicEndpoint, options.EventGridTopicKey));
+                }
+
+                if (transports.Count == 0)
+                {
+                    return new NoopEventPublisher();
+                }
+
+                if (transports.Count == 1)
+                {
+                    return transports[0];
+                }
+
+                return new CompositeEventPublisher(transports.ToArray());
+            });
 
             if (!string.IsNullOrEmpty(options.SearchServiceName) &&
                 !string.IsNullOrEmpty(options.SearchIndexName) &&
@@ -84,16 +109,27 @@ namespace Facturation.Infrastructure.DependencyInjection
                 services.AddSingleton<ISearchIndexer, NoopSearchIndexer>();
             }
 
-            if (!string.IsNullOrEmpty(options.KeyVaultUrl) &&
-                !string.IsNullOrEmpty(options.AadTenantId) &&
-                !string.IsNullOrEmpty(options.AadClientId) &&
-                !string.IsNullOrEmpty(options.AadClientSecret))
+            if (!string.IsNullOrEmpty(options.CosmosEndpoint) &&
+                !string.IsNullOrEmpty(options.CosmosKey) &&
+                !string.IsNullOrEmpty(options.CosmosDatabase) &&
+                !string.IsNullOrEmpty(options.CosmosCollection))
             {
-                services.AddSingleton<ISecretProvider>(_ => new AzureKeyVaultSecretProvider(
-                    options.KeyVaultUrl,
-                    options.AadTenantId,
-                    options.AadClientId,
-                    options.AadClientSecret));
+                var auditWriter = new CosmosAuditWriter(
+                    options.CosmosEndpoint,
+                    options.CosmosKey,
+                    options.CosmosDatabase,
+                    options.CosmosCollection);
+                services.AddSingleton<IAuditWriter>(auditWriter);
+                services.AddSingleton<IAzureInitializable>(auditWriter);
+            }
+            else
+            {
+                services.AddSingleton<IAuditWriter, NullAuditWriter>();
+            }
+
+            if (!string.IsNullOrEmpty(options.KeyVaultUrl))
+            {
+                services.AddSingleton<ISecretProvider>(_ => new AzureKeyVaultSecretProvider(options));
             }
             else
             {

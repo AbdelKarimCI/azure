@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Facturation.Api.Models;
 using Facturation.Data;
 using Facturation.Domain;
+using Facturation.Infrastructure.Audit;
 using Facturation.Infrastructure.Messaging;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -18,11 +19,13 @@ namespace Facturation.Api.Controllers
     {
         private readonly ProduitRepository _repository;
         private readonly IEventPublisher _eventPublisher;
+        private readonly IAuditWriter _auditWriter;
 
-        public ProduitsController(ProduitRepository repository, IEventPublisher eventPublisher)
+        public ProduitsController(ProduitRepository repository, IEventPublisher eventPublisher, IAuditWriter auditWriter)
         {
             _repository = repository ?? throw new ArgumentNullException(nameof(repository));
             _eventPublisher = eventPublisher ?? throw new ArgumentNullException(nameof(eventPublisher));
+            _auditWriter = auditWriter ?? throw new ArgumentNullException(nameof(auditWriter));
         }
 
         [HttpGet]
@@ -139,17 +142,19 @@ namespace Facturation.Api.Controllers
             return NoContent();
         }
 
-        private Task PublishEventAsync(string eventName, Produit produit)
+        private async Task PublishEventAsync(string eventName, Produit produit)
         {
-            string payload = JsonConvert.SerializeObject(new
+            var envelope = new
             {
                 type = eventName,
                 produit.Reference,
                 produit.Designation,
                 produit.PrixUnitaire
-            });
+            };
 
-            return _eventPublisher.PublishAsync(eventName, payload);
+            string payload = JsonConvert.SerializeObject(envelope);
+            await _eventPublisher.PublishAsync(eventName, payload).ConfigureAwait(false);
+            await _auditWriter.WriteAsync("produits", envelope).ConfigureAwait(false);
         }
     }
 }

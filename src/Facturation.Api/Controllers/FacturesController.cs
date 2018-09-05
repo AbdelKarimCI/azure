@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Facturation.Api.Models;
 using Facturation.Data;
 using Facturation.Domain;
+using Facturation.Infrastructure.Audit;
 using Facturation.Infrastructure.Messaging;
 using Facturation.Infrastructure.Search;
 using Facturation.Infrastructure.Storage;
@@ -25,19 +26,22 @@ namespace Facturation.Api.Controllers
         private readonly IEventPublisher _eventPublisher;
         private readonly IQueueDispatcher _queueDispatcher;
         private readonly IAttachmentStorage _attachmentStorage;
+        private readonly IAuditWriter _auditWriter;
 
         public FacturesController(
             FactureRepository repository,
             ISearchIndexer searchIndexer,
             IEventPublisher eventPublisher,
             IQueueDispatcher queueDispatcher,
-            IAttachmentStorage attachmentStorage)
+            IAttachmentStorage attachmentStorage,
+            IAuditWriter auditWriter)
         {
             _repository = repository ?? throw new ArgumentNullException(nameof(repository));
             _searchIndexer = searchIndexer ?? throw new ArgumentNullException(nameof(searchIndexer));
             _eventPublisher = eventPublisher ?? throw new ArgumentNullException(nameof(eventPublisher));
             _queueDispatcher = queueDispatcher ?? throw new ArgumentNullException(nameof(queueDispatcher));
             _attachmentStorage = attachmentStorage ?? throw new ArgumentNullException(nameof(attachmentStorage));
+            _auditWriter = auditWriter ?? throw new ArgumentNullException(nameof(auditWriter));
         }
 
         [HttpGet]
@@ -157,6 +161,7 @@ namespace Facturation.Api.Controllers
                 type = "facture-deleted",
                 factureNumero = numero
             }));
+            await _auditWriter.WriteAsync("factures", new { type = "InvoiceDeleted", numero }).ConfigureAwait(false);
 
             return NoContent();
         }
@@ -186,6 +191,13 @@ namespace Facturation.Api.Controllers
                         fichier.FileName,
                         uri
                     }));
+
+                    await _auditWriter.WriteAsync("factures-attachments", new
+                    {
+                        factureNumero = numero,
+                        fichier = fichier.FileName,
+                        uri
+                    }).ConfigureAwait(false);
 
                     return Accepted(new { uri });
                 }
@@ -240,10 +252,11 @@ namespace Facturation.Api.Controllers
             await Task.WhenAll(indexTask, publishTask, queueTask);
         }
 
-        private Task PublishEventAsync(string eventName, object payload)
+        private async Task PublishEventAsync(string eventName, object payload)
         {
             string json = JsonConvert.SerializeObject(payload);
-            return _eventPublisher.PublishAsync(eventName, json);
+            await _eventPublisher.PublishAsync(eventName, json).ConfigureAwait(false);
+            await _auditWriter.WriteAsync("factures", payload).ConfigureAwait(false);
         }
     }
 }

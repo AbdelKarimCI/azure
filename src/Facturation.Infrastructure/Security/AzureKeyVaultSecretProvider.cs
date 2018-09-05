@@ -1,49 +1,43 @@
 using System;
-using System.Collections.Generic;
-using System.Net.Http;
 using System.Threading.Tasks;
-using Newtonsoft.Json.Linq;
+using Microsoft.Azure.KeyVault;
+using Microsoft.Azure.Services.AppAuthentication;
 
 namespace Facturation.Infrastructure.Security
 {
-    /// <summary>
-    /// Accès à Azure Key Vault via REST et Azure AD (ajout client credentials).
-    /// </summary>
     public class AzureKeyVaultSecretProvider : ISecretProvider, IDisposable
     {
-        private readonly string _tenantId;
-        private readonly string _clientId;
-        private readonly string _clientSecret;
         private readonly string _vaultUrl;
-        private readonly HttpClient _httpClient;
+        private readonly KeyVaultClient _client;
 
-        public AzureKeyVaultSecretProvider(string vaultUrl, string tenantId, string clientId, string clientSecret)
+        public AzureKeyVaultSecretProvider(AzureOptions options)
         {
-            if (string.IsNullOrEmpty(vaultUrl))
+            if (options == null)
             {
-                throw new ArgumentNullException(nameof(vaultUrl));
+                throw new ArgumentNullException(nameof(options));
             }
 
-            if (string.IsNullOrEmpty(tenantId))
+            if (string.IsNullOrEmpty(options.KeyVaultUrl))
             {
-                throw new ArgumentNullException(nameof(tenantId));
+                throw new ArgumentNullException(nameof(options.KeyVaultUrl));
             }
 
-            if (string.IsNullOrEmpty(clientId))
+            if (!options.UseManagedIdentity &&
+                (string.IsNullOrEmpty(options.AadTenantId) ||
+                 string.IsNullOrEmpty(options.AadClientId) ||
+                 string.IsNullOrEmpty(options.AadClientSecret)))
             {
-                throw new ArgumentNullException(nameof(clientId));
+                throw new ArgumentException("ClientId, ClientSecret et TenantId sont requis lorsque UseManagedIdentity est false.");
             }
 
-            if (string.IsNullOrEmpty(clientSecret))
-            {
-                throw new ArgumentNullException(nameof(clientSecret));
-            }
+            _vaultUrl = options.KeyVaultUrl.TrimEnd('/');
+            string connectionString = BuildConnectionString(options);
+            AzureServiceTokenProvider tokenProvider = string.IsNullOrEmpty(connectionString)
+                ? new AzureServiceTokenProvider()
+                : new AzureServiceTokenProvider(connectionString);
 
-            _tenantId = tenantId;
-            _clientId = clientId;
-            _clientSecret = clientSecret;
-            _vaultUrl = vaultUrl.TrimEnd('/');
-            _httpClient = new HttpClient();
+            _client = new KeyVaultClient(async (authority, resource, scope) =>
+                await tokenProvider.GetAccessTokenAsync(resource).ConfigureAwait(false));
         }
 
         public async Task<string> GetSecretAsync(string secretName)
@@ -53,50 +47,28 @@ namespace Facturation.Infrastructure.Security
                 throw new ArgumentNullException(nameof(secretName));
             }
 
-            string accessToken = await AcquireTokenAsync().ConfigureAwait(false);
-            string secretEndpoint = string.Format("{0}/secrets/{1}?api-version=2016-10-01", _vaultUrl, secretName);
-            using (var request = new HttpRequestMessage(HttpMethod.Get, secretEndpoint))
-            {
-                request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", accessToken);
-                HttpResponseMessage response = await _httpClient.SendAsync(request).ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode)
-                {
-                    string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                    throw new InvalidOperationException("Récupération du secret KeyVault échouée: " + response.StatusCode + " - " + body);
-                }
-
-                string json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                JObject parsed = JObject.Parse(json);
-                return parsed["value"]?.ToString();
-            }
+            var secret = await _client.GetSecretAsync(_vaultUrl, secretName).ConfigureAwait(false);
+            return secret.Value;
         }
 
-        private async Task<string> AcquireTokenAsync()
+        private static string BuildConnectionString(AzureOptions options)
         {
-            string tokenEndpoint = string.Format("https://login.microsoftonline.com/{0}/oauth2/token", _tenantId);
-            var content = new FormUrlEncodedContent(new[]
+            if (options.UseManagedIdentity)
             {
-                new KeyValuePair<string, string>("grant_type", "client_credentials"),
-                new KeyValuePair<string, string>("client_id", _clientId),
-                new KeyValuePair<string, string>("client_secret", _clientSecret),
-                new KeyValuePair<string, string>("resource", "https://vault.azure.net")
-            });
+                if (string.IsNullOrEmpty(options.ManagedIdentityClientId))
+                {
+                    return null;
+                }
 
-            HttpResponseMessage response = await _httpClient.PostAsync(tokenEndpoint, content).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-            {
-                string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                throw new InvalidOperationException("Authentification Azure AD échouée: " + response.StatusCode + " - " + body);
+                return $"RunAs=App;AppId={options.ManagedIdentityClientId}";
             }
 
-            string json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-            JObject parsed = JObject.Parse(json);
-            return parsed["access_token"]?.ToString();
+            return $"RunAs=App;AppId={options.AadClientId};TenantId={options.AadTenantId};AppKey={options.AadClientSecret}";
         }
 
         public void Dispose()
         {
-            _httpClient.Dispose();
+            _client?.Dispose();
         }
     }
 }

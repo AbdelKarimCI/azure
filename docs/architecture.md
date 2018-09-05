@@ -1,63 +1,78 @@
-# Plateforme de facturation sur Azure
+# Plateforme de facturation sur Azure (2018)
 
 ## Vision d'ensemble
 
-La solution `Facturation.Azure` modernise les composants .NET Core existants en les orchestrant autour des services manages Azure disponibles au 1er decembre 2016. Elle se compose de :
+La solution `Facturation.Azure` passe sur .NET Core 2.1 et adopte les services Azure stabilises au 4 septembre 2018. Elle orchestre :
 
-- **Facturation.Api** : API REST ASP.NET Core 1.1 hebergeable sur Azure App Service avec authentification Azure AD et telemetrie Application Insights.
-- **Facturation.Worker** : worker console executable en WebJob/VM/Cloud Service traitant les messages de file Azure Storage Queue.
-- **Facturation.Data** : couche d'acces aux donnees (Entity Framework Core 1.1) ciblant Azure SQL Database.
-- **Facturation.Domain** : modeles metiers partages.
-- **Facturation.Infrastructure** : integrations communes (Blob Storage, Queue Storage, Service Bus, Azure Search, Key Vault, Redis...).
+- **Facturation.Api** : API ASP.NET Core 2.1 (App Service, authentification Azure AD, Application Insights, Health Checks, compression HTTP).
+- **Facturation.Worker** : worker `BackgroundService` .NET Core 2.1 (WebJobs / Container / VM) traitant les files Storage Queue et propageant les calculs.
+- **Facturation.Data** : couche EF Core 2.1 cible Azure SQL Database (ou Managed Instance).
+- **Facturation.Domain** : modeles metiers partages (netstandard2.0).
+- **Facturation.Infrastructure** : SDK Azure actualises (Storage 9.x, Service Bus .NET Standard, Event Grid, Search SDK, Key Vault MSI, Cosmos DB audit, Redis StackExchange, etc.).
 
 ## Services Azure utilises
 
-| Domaine | Service Azure (2016) | Usage dans la solution |
+| Domaine | Service Azure (2018) | Usage |
 | --- | --- | --- |
-| Calcul | Azure App Service | Hebergement de l'API `Facturation.Api`.
-| Calcul | Azure WebJobs / Cloud Services | Hebergement du worker `Facturation.Worker` charge des traitements differes.
-| Base de donnees | Azure SQL Database | Persistance relationnelle via EF Core.
-| Stockage | Azure Blob Storage | Archivage des pieces jointes (controleur d'upload / telechargement).
-| Message | Azure Storage Queue | Orchestration d'arriere-plan (recalcul totals, synchronisation).
-| Message | Azure Service Bus Topics | Publication d'evenements metier vers d'autres systemes.
-| Recherche | Azure Search | Indexation des factures pour la recherche temps reel.
-| Cache | Azure Redis Cache | Cache distribue optionnel pour l'API.
-| Securite | Azure Key Vault | Stockage des secrets (chaine de connexion SQL) recupere a l'execution.
-| Identite | Azure Active Directory | Authentification OpenID Connect sur l'API.
-| Observabilite | Azure Application Insights | Telemetrie applicative (activee via Startup).
+| Calcul | Azure App Service | Hebergement de `Facturation.Api` (in-process hosting, Health Checks, AI).
+| Calcul | WebJobs / Azure Container Instance | Execution continue du `Facturation.Worker` (.NET Core 2.1 BackgroundService).
+| Base de donnees | Azure SQL Database / Managed Instance | Persistance relationnelle via EF Core 2.1.
+| Stockage | Azure Blob Storage | Archivage des pieces jointes.
+| Stockage | Azure Storage Queue | Orchestration differée et recalcul des totaux.
+| Message | Azure Service Bus Topics | Publication d'evenements (`InvoiceCreated`, `InvoiceUpdated`, ...).
+| Evenements | Azure Event Grid | Projection en temps reel des evenements vers d'autres workloads serverless.
+| Recherche | Azure Search (2017-11-11) | Indexation full-text via SDK officiel.
+| Audit | Azure Cosmos DB (SQL API) | Traque des evenements (CosmosAuditWriter) et historique JSON.
+| Cache | Azure Redis Cache (StackExchange) | Cache distribue optionnel pour l'API (Response/Distributed cache).
+| Securite | Azure Key Vault + Managed Service Identity | Recuperation de secrets (chaine SQL) sans secret dans le code.
+| Observabilite | Azure Application Insights / Azure Monitor | Telemetrie, traces, health probes.
 
-## Flux applicatif
+## Evolutions 2018
 
-1. **API** : lors de la creation / modification d'une facture, l'API :
-   - Persiste les donnees dans Azure SQL Database.
-   - Publie un evenement Service Bus (`InvoiceCreated`, `InvoiceUpdated`, ...).
-   - Indexe la facture dans Azure Search.
-   - Alimente la file Azure Queue pour declencher les traitements differes.
-2. **Worker** : lit la file `facturation-tasks`, recalcule les totaux et synchronise l'index de recherche. Les messages de suppression declenchent la purge de l'index.
-3. **Pieces jointes** : les fichiers sont stockes dans Blob Storage (conteneur `facturation-pieces`). Un message d'audit est place dans la file pour eventuels post-traitements (ex : generation PDF).
-4. **Secrets** : si `Facturation:ConnectionString` est vide, le nom du secret Key Vault est utilise pour recuperer la chaine de connexion SQL avant d'initialiser Entity Framework.
-5. **Authentification** : `Startup` configure Azure AD (OpenID Connect + cookies). En absence de configuration, l'API retombe sur l'authentification cookie simple afin de faciliter le developpement local.
+- Passage a **.NET Core 2.1 / EF Core 2.1 / netstandard2.0** pour beneficier de la compatibilite bibliotheque accrue.
+- Adoption du **SDK officiel Service Bus** (`Microsoft.Azure.ServiceBus`) et d'**Event Grid** pour la diffusion multi-canal des evenements.
+- **Audit Cosmos DB** optionnel (document `audit`) pour tracer tous les evenements (API + worker).
+- Support des **Managed Identities** pour Key Vault (via `AzureServiceTokenProvider`).
+- **Health Checks**, **HTTPS redirection**, **Response Compression** et **StackExchange.Redis** dans l'API.
+- Worker converti en **Generic Host** (`BackgroundService`) avec logging structuré.
+- Passage au **SDK Azure Search** (5.0.3) pour les indexations `mergeOrUpload`.
 
-## Fichiers cles
+## Flux applicatif actualise
 
-- `Facturation.Azure.sln` : solution Visual Studio/Dotnet regroupant tous les projets.
-- `src/Facturation.Api/Startup.cs` : configuration des services Azure, authentification, caching Redis et dependances EF.
-- `src/Facturation.Api/Controllers/FacturesController.cs` : integration Blob/Queue/Service Bus/Azure Search.
-- `src/Facturation.Worker/Program.cs` : worker de traitement sur Azure Queue.
-- `src/Facturation.Infrastructure` : implementations Azure partagees (`AzureAttachmentStorage`, `ServiceBusTopicPublisher`, `AzureSearchIndexer`, `AzureKeyVaultSecretProvider`, etc.).
-- `deploy/` (a creer selon besoins) : accueillera des templates ARM ou scripts d'automatisation si necessaire.
+1. **API**
+   - Persiste dans Azure SQL Database (ou InMemory pour tests).
+   - Publie un evenement via Service Bus ET Event Grid (fan-out composite) + ecrit dans Cosmos (audit).
+   - Indexe la facture dans Azure Search et pousse des messages de recalcul sur Storage Queue.
+   - Les uploads Blob emettent un message `invoice-attachment-uploaded` + audit.
+2. **Worker**
+   - Consulte la file Storage Queue (SDK 9.x), recalcul les totaux, republie `InvoiceProcessed`, met a jour la recherche et journalise dans Cosmos.
+   - S'exécute en continu via `BackgroundService` et tire parti de la DI (services scope).
+3. **Audit**
+   - Cosmos DB conserve un historique structuré (categorie + payload) pour analyses / compliance.
+4. **Secrets & identite**
+   - Par defaut, l'API/Worker peuvent utiliser Managed Identity (ou fallback client secret) pour Key Vault.
 
-## Mise en service
+## Fichiers clefs
 
-1. Creer/provisionner les ressources Azure (SQL Database, App Service, Storage Account, Service Bus Namespace, Azure Search Service, Redis Cache, Key Vault, Application Insights) via le portail ou des templates ARM.
-2. Renseigner les sections `Facturation`, `Azure` et `AzureAd` des `appsettings.json` (API et Worker) ou via variables d'environnement.
-3. Publier l'API sur Azure App Service (`dotnet publish` + `az webapp deploy`).
-4. Deployer le worker sur un WebJob continu attache au meme plan App Service ou sur une VM/Cloud Service.
-5. Activer Application Insights (cle d'instrumentation) et configurer le plan de surveillance/alerting.
+- `Facturation.Azure.sln` : solution multi-projets .NET Core 2.1.
+- `src/Facturation.Api/Startup.cs` : configuration App Service, AI, AD, Redis, Health Checks, Event Grid/Service Bus, Cosmos.
+- `src/Facturation.Api/Controllers/*` : orchestration fan-out + audit + nouveaux endpoints (attachments HTTPS).
+- `src/Facturation.Infrastructure/*` : implementations actualisees (ServiceBusTopicPublisher SDK, EventGridPublisher, CosmosAuditWriter, AzureSearchIndexer SDK, AzureKeyVaultSecretProvider MSI...).
+- `src/Facturation.Worker/QueueWorker.cs` : worker generique (HostedService) consommant Storage Queue + DI scopes.
+- `docs/` : ce document + futurs scripts de provisioning (`deploy/`).
 
-## Limitations & evolutions
+## Mise en service (2018)
 
-- Les SDK .NET Core 1.1 de 2016 pour Service Bus etant inexistants, l'implementation repose sur l'API REST (HMAC SAS).
-- Azure Search necessite la creation prealable de l'index (`factures`) via l'API/Portail.
-- Pour rester coherent avec decembre 2016, Azure Functions et Cosmos DB ne sont pas utilises (Cosmos n'etait pas encore GA).
-- Des tests automatises peuvent etre ajoutes (xUnit 2.2) pour les couches Domain/Data.
+1. Provisionner via ARM/Azure CLI : SQL DB/MI, Storage (blob+queue), Service Bus, Event Grid Topic, Cosmos DB, Redis, Key Vault (avec access policies), Application Insights.
+2. Renseigner `appsettings.json` (API/Worker) : connection strings (ou secrets Key Vault) + toggles Event Grid/Cosmos.
+3. Deployer l'API (`dotnet publish` + `az webapp deploy` ou pipeline DevOps). Activer Health Checks / Always On.
+4. Deployer le worker (WebJob continu, Azure Container Instance ou AKS job) en fournissant `appsettings.json` et identite geree.
+5. Initialiser l'index Azure Search (schema `factures`) et le conteneur Cosmos (throughput 400 RU preconfigure dans l'initialisation).
+6. Valider la telemetrie (Application Insights) et les health checks (`/health`).
+
+## Limitations & pistes
+
+- Cosmos DB et Event Grid sont optionnels : si non configures, la DI bascule sur `NullAuditWriter` / `NoopEventPublisher`.
+- La gestion des idempotences reste a elaborer pour les relectures Storage Queue (ajouter un store de deduplication si necessaire).
+- Les procedures de rehydratation (index search / cosmos) pourraient etre scriptées (Azure Data Factory, Azure Functions).
+- Tests unitaires/integration a renforcer (xUnit 2.4, testcontainers) ainsi que la securisation (AAD B2C, Conditional Access).

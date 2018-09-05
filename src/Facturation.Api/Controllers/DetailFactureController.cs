@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Facturation.Api.Models;
 using Facturation.Data;
 using Facturation.Domain;
+using Facturation.Infrastructure.Audit;
 using Facturation.Infrastructure.Messaging;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -19,12 +20,14 @@ namespace Facturation.Api.Controllers
         private readonly DetailFactureRepository _repository;
         private readonly IQueueDispatcher _queueDispatcher;
         private readonly IEventPublisher _eventPublisher;
+        private readonly IAuditWriter _auditWriter;
 
-        public DetailFactureController(DetailFactureRepository repository, IQueueDispatcher queueDispatcher, IEventPublisher eventPublisher)
+        public DetailFactureController(DetailFactureRepository repository, IQueueDispatcher queueDispatcher, IEventPublisher eventPublisher, IAuditWriter auditWriter)
         {
             _repository = repository ?? throw new ArgumentNullException(nameof(repository));
             _queueDispatcher = queueDispatcher ?? throw new ArgumentNullException(nameof(queueDispatcher));
             _eventPublisher = eventPublisher ?? throw new ArgumentNullException(nameof(eventPublisher));
+            _auditWriter = auditWriter ?? throw new ArgumentNullException(nameof(auditWriter));
         }
 
         [HttpGet]
@@ -176,9 +179,9 @@ namespace Facturation.Api.Controllers
             return NoContent();
         }
 
-        private Task PublishDetailEventAsync(string eventName, string factureNumero, DetailFacture detail)
+        private async Task PublishDetailEventAsync(string eventName, string factureNumero, DetailFacture detail)
         {
-            string payload = JsonConvert.SerializeObject(new
+            var envelope = new
             {
                 type = eventName,
                 factureNumero,
@@ -187,9 +190,11 @@ namespace Facturation.Api.Controllers
                 detail.Quantite,
                 detail.PrixUnitaire,
                 detail.TotalLigne
-            });
+            };
 
-            return _eventPublisher.PublishAsync(eventName, payload);
+            string payload = JsonConvert.SerializeObject(envelope);
+            await _eventPublisher.PublishAsync(eventName, payload).ConfigureAwait(false);
+            await _auditWriter.WriteAsync("facture-details", envelope).ConfigureAwait(false);
         }
 
         private Task QueueDetailCommandAsync(string command, string factureNumero)

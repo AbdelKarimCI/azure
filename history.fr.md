@@ -1,0 +1,20 @@
+# Historique du depot
+
+Ce document resume les livrables principaux de la solution `azure` pour faciliter le suivi des migrations.
+
+## 2018-09-04 | HEAD
+
+### Migration .NET Core 2.1 & services Azure 2018
+- Passage des projets vers `netcoreapp2.1` / `netstandard2.0` (API, Worker, Domain, Data, Infrastructure) avec mises a jour EF Core 2.1.
+- Adoption des SDK Azure recents : `Microsoft.Azure.ServiceBus`, Event Grid, Azure Search SDK 5.x, Key Vault avec Managed Identity, storage 9.x, StackExchange.Redis 2.x.
+- Ajout d'un audit optionnel dans Cosmos DB (`CosmosAuditWriter`) et d'un `CompositeEventPublisher` (Service Bus + Event Grid).
+- API ASP.NET Core 2.1 avec health checks, response compression, Application Insights, authentification Azure AD et journaux Cosmos.
+- Worker converti en `BackgroundService` .NET Generic Host consommant Azure Storage Queue avec DI scoped.
+
+## 2016-12-01 | 1e49d0a
+
+### Premiere version ASP.NET Core 1.1
+- Creation de la solution multi-projets (Domain, Data EF Core 1.1, Infrastructure, Web API, Worker console).
+- Exposition des CRUD facturation (clients, produits, factures, details) via ASP.NET Core 1.1 + Storage Queue/WebJobs.
+- Configuration des ressources Azure via `appsettings.json` (SQL, Storage, Service Bus) et injection de repositories EF.
+

@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using Facturation.Data;
 using Facturation.Infrastructure;
 using Facturation.Infrastructure.DependencyInjection;
-using Facturation.Infrastructure.Messaging;
-using Facturation.Infrastructure.Search;
 using Facturation.Infrastructure.Security;
 using Facturation.Infrastructure.Storage;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -20,36 +18,39 @@ namespace Facturation.Api
 {
     public class Startup
     {
-        public Startup(IHostingEnvironment env)
+        public Startup(IConfiguration configuration, IHostingEnvironment environment)
         {
-            IConfigurationBuilder builder = new ConfigurationBuilder()
-                .SetBasePath(env.ContentRootPath)
-                .AddJsonFile("appsettings.json", optional: true, reloadOnChange: true)
-                .AddJsonFile(string.Format("appsettings.{0}.json", env.EnvironmentName), optional: true)
-                .AddEnvironmentVariables();
-
-            Configuration = builder.Build();
+            Configuration = configuration;
+            Environment = environment;
         }
 
-        public IConfigurationRoot Configuration { get; }
+        public IConfiguration Configuration { get; }
+        private IHostingEnvironment Environment { get; }
 
         public void ConfigureServices(IServiceCollection services)
         {
-            services.AddSingleton<IConfiguration>(Configuration);
+            services.AddSingleton(Configuration);
             services.AddAzureInfrastructure(Configuration);
 
             ConfigureCaching(services);
             ConfigureAuthentication(services);
 
-            services.AddApplicationInsightsTelemetry(Configuration);
+            services.AddApplicationInsightsTelemetry(options =>
+            {
+                string instrumentationKey = Configuration["Azure:ApplicationInsightsInstrumentationKey"];
+                if (!string.IsNullOrEmpty(instrumentationKey))
+                {
+                    options.InstrumentationKey = instrumentationKey;
+                }
+            });
 
             services.AddResponseCaching();
+            services.AddResponseCompression();
+            services.AddHealthChecks();
             services.AddMvc(options =>
             {
                 options.CacheProfiles.Add("Default30", new CacheProfile { Duration = 30 });
-            });
-
-            services.AddAuthorization();
+            }).SetCompatibilityVersion(CompatibilityVersion.Version_2_1);
 
             services.AddScoped<ClientRepository>(_ => RepositoryFactory.CreateClientRepository());
             services.AddScoped<ProduitRepository>(_ => RepositoryFactory.CreateProduitRepository());
@@ -57,7 +58,7 @@ namespace Facturation.Api
             services.AddScoped<DetailFactureRepository>(_ => RepositoryFactory.CreateDetailRepository());
         }
 
-        public void Configure(IApplicationBuilder app, IHostingEnvironment env, ILoggerFactory loggerFactory)
+        public void Configure(IApplicationBuilder app, ILoggerFactory loggerFactory)
         {
             loggerFactory.AddConsole(Configuration.GetSection("Logging"));
             loggerFactory.AddDebug();
@@ -65,13 +66,20 @@ namespace Facturation.Api
             InitializeAzureResources(app.ApplicationServices);
             ConfigureRepositoryFactory(app.ApplicationServices);
 
-            if (env.IsDevelopment())
+            if (Environment.IsDevelopment())
             {
                 app.UseDeveloperExceptionPage();
             }
+            else
+            {
+                app.UseHsts();
+            }
 
+            app.UseHttpsRedirection();
+            app.UseResponseCompression();
             app.UseResponseCaching();
             app.UseAuthentication();
+            app.UseHealthChecks("/health");
             app.UseMvc();
         }
 
@@ -80,7 +88,7 @@ namespace Facturation.Api
             string redisConnection = Configuration["Azure:RedisConnectionString"];
             if (!string.IsNullOrEmpty(redisConnection))
             {
-                services.AddDistributedRedisCache(options =>
+                services.AddStackExchangeRedisCache(options =>
                 {
                     options.Configuration = redisConnection;
                     options.InstanceName = "facturation:";
@@ -114,6 +122,7 @@ namespace Facturation.Api
                         options.Authority = "https://login.microsoftonline.com/" + tenantId;
                         options.ResponseType = "code id_token";
                         options.UseTokenLifetime = true;
+                        options.SaveTokens = true;
                     });
             }
             else
@@ -125,7 +134,7 @@ namespace Facturation.Api
 
         private void ConfigureRepositoryFactory(IServiceProvider serviceProvider)
         {
-            FacturationOptions options = new FacturationOptions();
+            var options = new FacturationOptions();
             Configuration.GetSection("Facturation").Bind(options);
 
             if (string.IsNullOrEmpty(options.Provider))
