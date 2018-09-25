@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "facturation.fullname" . }}-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: {{ include "facturation.fullname" . }}
+      tier: api
+  template:
+    metadata:
+      labels:
+        app: {{ include "facturation.fullname" . }}
+        tier: api
+    spec:
+      containers:
+        - name: api
+          image: "{{ .Values.image.repository }}/api:{{ .Values.image.apiTag }}"
+          ports:
+            - containerPort: 80
+          envFrom:
+            - secretRef:
+                name: {{ .Values.queueConnectionSecret }}
+            - secretRef:
+                name: {{ .Values.serviceBusConnectionSecret }}
+            - secretRef:
+                name: {{ .Values.cosmosSecret }}
+            - secretRef:
+                name: {{ .Values.eventGridSecret }}
+          resources: {{- toYaml .Values.resources.api | nindent 12 }}

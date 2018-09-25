@@ -1,0 +1,15 @@
+image:
+  repository: acrname.azurecr.io/facturation
+  apiTag: latest
+  workerTag: latest
+resources:
+  api: {}
+  worker: {}
+service:
+  type: ClusterIP
+  port: 80
+queueConnectionSecret: "facturation-queue"
+serviceBusConnectionSecret: "facturation-servicebus"
+cosmosSecret: "facturation-cosmos"
+eventGridSecret: "facturation-eventgrid"
+keyVaultIdentity: ""

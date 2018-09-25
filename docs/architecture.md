@@ -1,78 +1,92 @@
-# Plateforme de facturation sur Azure (2018)
+# Plateforme de facturation sur Azure (2018-09-25)
 
 ## Vision d'ensemble
 
-La solution `Facturation.Azure` passe sur .NET Core 2.1 et adopte les services Azure stabilises au 4 septembre 2018. Elle orchestre :
+La solution `Facturation.Azure` s'appuie sur .NET Core 2.1 et les services Azure stabilises au 25 septembre 2018, date a laquelle **Azure DevOps** succede a VSTS. L'architecture couvre :
 
-- **Facturation.Api** : API ASP.NET Core 2.1 (App Service, authentification Azure AD, Application Insights, Health Checks, compression HTTP).
-- **Facturation.Worker** : worker `BackgroundService` .NET Core 2.1 (WebJobs / Container / VM) traitant les files Storage Queue et propageant les calculs.
-- **Facturation.Data** : couche EF Core 2.1 cible Azure SQL Database (ou Managed Instance).
-- **Facturation.Domain** : modeles metiers partages (netstandard2.0).
-- **Facturation.Infrastructure** : SDK Azure actualises (Storage 9.x, Service Bus .NET Standard, Event Grid, Search SDK, Key Vault MSI, Cosmos DB audit, Redis StackExchange, etc.).
+- **Facturation.Api** : API ASP.NET Core 2.1 (App Service ou conteneur AKS), authentification Azure AD, Application Insights, Health Checks, compression HTTP.
+- **Facturation.Worker** : worker `BackgroundService` .NET Core 2.1 (WebJob, Azure Container Instance ou AKS CronJob) traitant les messages Storage Queue et synchronisant l'ecosysteme.
+- **Facturation.Data** : EF Core 2.1 cibler Azure SQL Database (ou Managed Instance) avec resiliences.
+- **Facturation.Domain** : modeles metiers partageables (netstandard2.0).
+- **Facturation.Infrastructure** : SDK Azure 2018 (Storage 9.x, Service Bus client, Event Grid, Azure Search SDK 5.x, Key Vault MSI, Cosmos DB audit, StackExchange.Redis 2.x).
+- **DevOps** : Azure DevOps (Repos, Boards, Pipelines, Artifacts) pour gerer code, backlog, CI/CD et packages.
 
 ## Services Azure utilises
 
-| Domaine | Service Azure (2018) | Usage |
+| Domaine | Service | Usage |
 | --- | --- | --- |
-| Calcul | Azure App Service | Hebergement de `Facturation.Api` (in-process hosting, Health Checks, AI).
-| Calcul | WebJobs / Azure Container Instance | Execution continue du `Facturation.Worker` (.NET Core 2.1 BackgroundService).
-| Base de donnees | Azure SQL Database / Managed Instance | Persistance relationnelle via EF Core 2.1.
-| Stockage | Azure Blob Storage | Archivage des pieces jointes.
-| Stockage | Azure Storage Queue | Orchestration differée et recalcul des totaux.
-| Message | Azure Service Bus Topics | Publication d'evenements (`InvoiceCreated`, `InvoiceUpdated`, ...).
-| Evenements | Azure Event Grid | Projection en temps reel des evenements vers d'autres workloads serverless.
+| Calcul | Azure App Service / AKS | Hebergement de l'API (in-process, health checks) via Web App ou conteneur Helm sur AKS.
+| Traitement | WebJobs / ACI / AKS | Execution continue du worker .NET Core 2.1 (background queue processing).
+| Donnees | Azure SQL Database / Managed Instance | Persistance relationnelle EF Core 2.1 (transactions, resiliences).
+| Stockage | Azure Blob Storage | Archivage des pieces jointes facture.
+| Orchestration | Azure Storage Queue | File differée pour recalculs et synchronisations.
+| Messagerie | Azure Service Bus Topics | Publication evenements `Invoice*` vers consommateurs internes/externes.
+| Evenements | Azure Event Grid | Projection temps reel des evenements vers Functions/Logic Apps.
 | Recherche | Azure Search (2017-11-11) | Indexation full-text via SDK officiel.
-| Audit | Azure Cosmos DB (SQL API) | Traque des evenements (CosmosAuditWriter) et historique JSON.
-| Cache | Azure Redis Cache (StackExchange) | Cache distribue optionnel pour l'API (Response/Distributed cache).
-| Securite | Azure Key Vault + Managed Service Identity | Recuperation de secrets (chaine SQL) sans secret dans le code.
-| Observabilite | Azure Application Insights / Azure Monitor | Telemetrie, traces, health probes.
+| Audit | Azure Cosmos DB (SQL API) | Journalisation et audit JSON (CosmosAuditWriter).
+| Cache | Azure Redis Cache | Cache distribue (StackExchange.Redis) pour réponse API et sessions.
+| Securite | Azure Key Vault + Managed Identity | Recuperation des secrets (chaine SQL, clés) sans stockage statique.
+| Observabilite | Azure Application Insights / Monitor | Telemetrie, traces, alertes, availability tests.
+| DevOps | Azure DevOps Pipelines / Repos / Boards / Artifacts | CI/CD YAML, backlog agile, gestion de packages NuGet/Docker.
 
-## Evolutions 2018
+## Nouveautes 2018-09-25
 
-- Passage a **.NET Core 2.1 / EF Core 2.1 / netstandard2.0** pour beneficier de la compatibilite bibliotheque accrue.
-- Adoption du **SDK officiel Service Bus** (`Microsoft.Azure.ServiceBus`) et d'**Event Grid** pour la diffusion multi-canal des evenements.
-- **Audit Cosmos DB** optionnel (document `audit`) pour tracer tous les evenements (API + worker).
-- Support des **Managed Identities** pour Key Vault (via `AzureServiceTokenProvider`).
-- **Health Checks**, **HTTPS redirection**, **Response Compression** et **StackExchange.Redis** dans l'API.
-- Worker converti en **Generic Host** (`BackgroundService`) avec logging structuré.
-- Passage au **SDK Azure Search** (5.0.3) pour les indexations `mergeOrUpload`.
+- Passage global a **.NET Core 2.1** et EF Core 2.1 (`netcoreapp2.1` / `netstandard2.0`).
+- Adoption des SDK Azure modernes : `Microsoft.Azure.ServiceBus`, Event Grid client, Azure Search SDK, Key Vault via `AzureServiceTokenProvider` (MSI), Storage 9.x et StackExchange.Redis 2.x.
+- **Audit Cosmos DB** optionnel pour tracer API et worker (classe `CosmosAuditWriter`).
+- **CompositeEventPublisher** verifiant Service Bus + Event Grid fan-out.
+- Ajout d'un outillage **Docker** (`deploy/docker`) et **Helm** (`deploy/helm/facturation`) pour conteneurisation et deploiement AKS.
+- Pipeline **Azure DevOps YAML** (`azure-pipelines.yml`) gerant restore/build/test, publication artefacts, build/push images vers ACR et `helm upgrade` sur AKS.
+- Documentation sur l'utilisation d'**Azure DevOps** : Repos pour le code, Boards (Kanban/Sprints), Pipelines (CI/CD multi-stage), Artifacts (packages NuGet/Docker).
 
-## Flux applicatif actualise
+## Flux applicatif
 
 1. **API**
-   - Persiste dans Azure SQL Database (ou InMemory pour tests).
-   - Publie un evenement via Service Bus ET Event Grid (fan-out composite) + ecrit dans Cosmos (audit).
-   - Indexe la facture dans Azure Search et pousse des messages de recalcul sur Storage Queue.
-   - Les uploads Blob emettent un message `invoice-attachment-uploaded` + audit.
+   - Persiste les donnees dans Azure SQL Database (ou base InMemory pour tests).
+   - Publie les evenements facture sur Service Bus et Event Grid, journalise l'action dans Cosmos DB.
+   - Indexe la facture dans Azure Search et envoie des commandes `facture-changed` sur Storage Queue.
+   - Gère l'upload de pieces jointes sur Blob Storage avec message d'audit.
+
 2. **Worker**
-   - Consulte la file Storage Queue (SDK 9.x), recalcul les totaux, republie `InvoiceProcessed`, met a jour la recherche et journalise dans Cosmos.
-   - S'exécute en continu via `BackgroundService` et tire parti de la DI (services scope).
-3. **Audit**
-   - Cosmos DB conserve un historique structuré (categorie + payload) pour analyses / compliance.
-4. **Secrets & identite**
-   - Par defaut, l'API/Worker peuvent utiliser Managed Identity (ou fallback client secret) pour Key Vault.
+   - Consomme Storage Queue (SDK 9.x), recalcul les totaux, republie `InvoiceProcessed`, met a jour Azure Search et Cosmos DB.
+   - S'exécute comme `BackgroundService` .NET Generic Host (DI scoped + logging console/Application Insights).
+
+3. **Audit & Observabilite**
+   - Cosmos DB conserve l'historique JSON (categorie, payload, horodatage).
+   - Application Insights collecte traces, dependances, metrics (API + worker). Azure Monitor configure alertes/health.
+
+4. **Identites & Secrets**
+   - Azure Key Vault avec Managed Identity (ou fallback client secret) pour récupérer les connection strings (SQL, Storage, Service Bus, Cosmos, Event Grid).
+
+5. **DevOps & CI/CD**
+   - Code gere dans **Azure DevOps Repos (Git)**, backlog dans **Boards** (features/US/bugs).
+   - Pipeline multi-stage (`azure-pipelines.yml`): `Build` (restore/build/test/publish drop) -> `Containerize` (build/push Docker via Docker task) -> `Deploy` (Helm upgrade sur AKS).
+   - Artefacts (drop + chart) publies dans **Azure Artifacts**. Option de promotions release via stage Azure DevOps ou GitHub releases.
 
 ## Fichiers clefs
 
-- `Facturation.Azure.sln` : solution multi-projets .NET Core 2.1.
-- `src/Facturation.Api/Startup.cs` : configuration App Service, AI, AD, Redis, Health Checks, Event Grid/Service Bus, Cosmos.
-- `src/Facturation.Api/Controllers/*` : orchestration fan-out + audit + nouveaux endpoints (attachments HTTPS).
-- `src/Facturation.Infrastructure/*` : implementations actualisees (ServiceBusTopicPublisher SDK, EventGridPublisher, CosmosAuditWriter, AzureSearchIndexer SDK, AzureKeyVaultSecretProvider MSI...).
-- `src/Facturation.Worker/QueueWorker.cs` : worker generique (HostedService) consommant Storage Queue + DI scopes.
-- `docs/` : ce document + futurs scripts de provisioning (`deploy/`).
+- `Facturation.Azure.sln` : solution .NET Core 2.1 multi-projets.
+- `src/Facturation.Api/Startup.cs` : composition racine (Azure AD, AI, Redis, Health Checks, Event Grid/Service Bus, Cosmos audit).
+- `src/Facturation.Worker/QueueWorker.cs` : service hebergé traitant Storage Queue.
+- `src/Facturation.Infrastructure/*` : integrations (ServiceBusTopicPublisher SDK, EventGridPublisher, CosmosAuditWriter, AzureSearchIndexer, AzureKeyVaultSecretProvider MSI...).
+- `deploy/docker/` : Dockerfiles multi-stage + `docker-compose` pour run local.
+- `deploy/helm/facturation/` : chart Helm (Deployment API/Worker, Service, helper).
+- `azure-pipelines.yml` : pipeline Azure DevOps YAML (CI/CD complet).
+- `docs/` : documentation architecture + directives de deploiement.
 
-## Mise en service (2018)
+## Mise en service
 
-1. Provisionner via ARM/Azure CLI : SQL DB/MI, Storage (blob+queue), Service Bus, Event Grid Topic, Cosmos DB, Redis, Key Vault (avec access policies), Application Insights.
-2. Renseigner `appsettings.json` (API/Worker) : connection strings (ou secrets Key Vault) + toggles Event Grid/Cosmos.
-3. Deployer l'API (`dotnet publish` + `az webapp deploy` ou pipeline DevOps). Activer Health Checks / Always On.
-4. Deployer le worker (WebJob continu, Azure Container Instance ou AKS job) en fournissant `appsettings.json` et identite geree.
-5. Initialiser l'index Azure Search (schema `factures`) et le conteneur Cosmos (throughput 400 RU preconfigure dans l'initialisation).
-6. Valider la telemetrie (Application Insights) et les health checks (`/health`).
+1. Provisionner via ARM/Bicep/Azure CLI : SQL DB/MI, Storage (blob+queue), Service Bus namespace/topic, Event Grid Topic, Cosmos DB, Redis Cache, Key Vault (policy MSI), Application Insights, Azure Container Registry et cluster AKS.
+2. Stocker les secrets dans Key Vault ou Azure DevOps variable groups. Configurer Managed Identity pour l'API/Worker (Web App ou AKS pod identity) si disponible.
+3. Cloner le repo dans **Azure DevOps Repos**, creer Boards (backlog, sprint), activer Artifacts pour heberger packages.
+4. Importer `azure-pipelines.yml` dans Azure DevOps Pipelines, definir les connexions de service (ACR, AKS) et variables (`ACR_NAME`, secrets).
+5. Executer le pipeline : build/tests -> artefacts -> images -> helm upgrade sur l'environnement (namespace `facturation`).
+6. Pour tests locaux : `docker-compose -f deploy/docker/docker-compose.yml up --build` (necessite variables d'env). 
+7. Initialiser l'index Azure Search (`factures`) et la collection Cosmos (`audit`) si non existants. Configurer alertes Application Insights / Azure Monitor.
 
 ## Limitations & pistes
 
-- Cosmos DB et Event Grid sont optionnels : si non configures, la DI bascule sur `NullAuditWriter` / `NoopEventPublisher`.
-- La gestion des idempotences reste a elaborer pour les relectures Storage Queue (ajouter un store de deduplication si necessaire).
-- Les procedures de rehydratation (index search / cosmos) pourraient etre scriptées (Azure Data Factory, Azure Functions).
-- Tests unitaires/integration a renforcer (xUnit 2.4, testcontainers) ainsi que la securisation (AAD B2C, Conditional Access).
+- Cosmos DB et Event Grid restent optionnels : fallback `NullAuditWriter` / `NoopEventPublisher` si non configures.
+- La deduplication Storage Queue n'est pas implemente ; envisager Azure Functions ou table de dedupe.
+- Ajouter des tests d'integration (xUnit, testcontainers) et scans securite (CredScan, WhiteSource) dans le pipeline.
+- Etudier l'ajout d'environnements multiples (Dev/Test/Prod) via Azure DevOps Environments + approvals.

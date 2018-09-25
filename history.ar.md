@@ -2,7 +2,14 @@
 
 هذا الملف يلخص ابرز المحطات لمشروع `azure`.
 
-## 2018-09-04 | HEAD
+## 2018-09-25 | HEAD
+
+### Azure DevOps، الحاويات وAKS
+- إضافة ملفات Docker متعددة المراحل (`deploy/docker`) ومخطط Helm (`deploy/helm/facturation`) لنشر التطبيق على Azure Kubernetes Service.
+- تقديم خط أنابيب Azure DevOps YAML (`azure-pipelines.yml`) يتضمن الاستعادة/البناء/الاختبارات، نشر القطع، بناء/دفع صور Docker إلى ACR و `helm upgrade`.
+- تحديث الوثائق (README، architecture) لشرح Azure DevOps (Repos، Boards، Pipelines، Artifacts)، حوكمة CI/CD وتشغيل الحاويات.
+
+## 2018-09-04 | 4b1f23c
 
 ### الترقية الى ‎.NET Core 2.1‎ وخدمات Azure لسنة 2018
 - تحويل المشاريع الى `netcoreapp2.1` / `netstandard2.0` (واجهات، عامل، طبقة النطاق، البيانات، البنية التحتية) مع EF Core 2.1.
@@ -17,4 +24,3 @@
 - انشاء الحل متعدد المشاريع (النطاق، بيانات EF Core، البنية التحتية، واجهة الويب، عامل الكونسول).
 - توفير CRUD للفوترة (العملاء، المنتجات، الفواتير، التفاصيل) بواسطة ASP.NET Core 1.1 مع Storage Queue/WebJobs.
 - تهيئة موارد Azure من خلال `appsettings.json` (SQL، Storage، Service Bus) وفاكتوري للمستودعات EF Core 1.1.
-

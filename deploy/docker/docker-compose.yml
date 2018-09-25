@@ -1,0 +1,32 @@
+version: "3.7"
+services:
+  api:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/api/Dockerfile
+    image: facturation/api:latest
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - Azure__BlobStorageConnectionString=
+      - Azure__QueueStorageConnectionString=
+      - Azure__ServiceBusConnectionString=
+      - Azure__EventGridTopicEndpoint=
+      - Azure__EventGridTopicKey=
+      - Azure__CosmosEndpoint=
+      - Azure__CosmosKey=
+    ports:
+      - "8080:80"
+    depends_on:
+      - worker
+  worker:
+    build:
+      context: ../..
+      dockerfile: deploy/docker/worker/Dockerfile
+    image: facturation/worker:latest
+    environment:
+      - Azure__QueueStorageConnectionString=
+      - Azure__ServiceBusConnectionString=
+      - Azure__EventGridTopicEndpoint=
+      - Azure__EventGridTopicKey=
+      - Azure__CosmosEndpoint=
+      - Azure__CosmosKey=

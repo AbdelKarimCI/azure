@@ -1,0 +1,112 @@
+trigger:
+  branches:
+    include:
+      - main
+      - master
+
+variables:
+  buildConfiguration: 'Release'
+  dockerRegistryServiceConnection: 'AzureCR'
+  acrName: '$(ACR_NAME)'
+  imageRepository: 'facturation'
+  helmServiceConnection: 'AKS-Service-Connection'
+  kubernetesNamespace: 'facturation'
+
+stages:
+- stage: Build
+  displayName: Build & Test
+  jobs:
+  - job: Build
+    pool:
+      vmImage: 'ubuntu-16.04'
+    steps:
+    - task: DotNetCoreCLI@2
+      displayName: Restore
+      inputs:
+        command: 'restore'
+        projects: 'Facturation.Azure.sln'
+    - task: DotNetCoreCLI@2
+      displayName: Build
+      inputs:
+        command: 'build'
+        projects: 'Facturation.Azure.sln'
+        arguments: '--configuration $(buildConfiguration)'
+    - task: DotNetCoreCLI@2
+      displayName: Test
+      inputs:
+        command: 'test'
+        projects: 'Facturation.Azure.sln'
+        arguments: '--configuration $(buildConfiguration) --no-build'
+    - task: DotNetCoreCLI@2
+      displayName: Publish Api
+      inputs:
+        command: 'publish'
+        publishWebProjects: false
+        projects: 'src/Facturation.Api/Facturation.Api.csproj'
+        arguments: '--configuration $(buildConfiguration) --output $(Build.ArtifactStagingDirectory)/api'
+    - task: DotNetCoreCLI@2
+      displayName: Publish Worker
+      inputs:
+        command: 'publish'
+        publishWebProjects: false
+        projects: 'src/Facturation.Worker/Facturation.Worker.csproj'
+        arguments: '--configuration $(buildConfiguration) --output $(Build.ArtifactStagingDirectory)/worker'
+    - task: PublishBuildArtifacts@1
+      inputs:
+        PathtoPublish: '$(Build.ArtifactStagingDirectory)'
+        ArtifactName: 'drop'
+
+- stage: Containerize
+  displayName: Build Docker images
+  dependsOn: Build
+  jobs:
+  - job: Docker
+    pool:
+      vmImage: 'ubuntu-16.04'
+    steps:
+    - task: Docker@2
+      displayName: Build images
+      inputs:
+        containerRegistry: '$(dockerRegistryServiceConnection)'
+        repository: '$(imageRepository)/api'
+        command: 'buildAndPush'
+        Dockerfile: 'deploy/docker/api/Dockerfile'
+        buildContext: '$(Build.SourcesDirectory)'
+        tags: '$(Build.BuildNumber)'
+    - task: Docker@2
+      displayName: Build worker image
+      inputs:
+        containerRegistry: '$(dockerRegistryServiceConnection)'
+        repository: '$(imageRepository)/worker'
+        command: 'buildAndPush'
+        Dockerfile: 'deploy/docker/worker/Dockerfile'
+        buildContext: '$(Build.SourcesDirectory)'
+        tags: '$(Build.BuildNumber)'
+
+- stage: Deploy
+  displayName: Deploy to AKS
+  dependsOn: Containerize
+  jobs:
+  - deployment: DeployHelm
+    displayName: Deploy Helm chart
+    environment: 'prod'
+    pool:
+      vmImage: 'ubuntu-16.04'
+    strategy:
+      runOnce:
+        deploy:
+          steps:
+          - task: HelmDeploy@0
+            inputs:
+              connectionType: 'Kubernetes Service Connection'
+              kubernetesServiceConnection: '$(helmServiceConnection)'
+              namespace: '$(kubernetesNamespace)'
+              command: 'upgrade'
+              chartType: 'FilePath'
+              chartPath: 'deploy/helm/facturation'
+              releaseName: 'facturation'
+              overrideValues: |
+                image.repository=$(acrName).azurecr.io/$(imageRepository)
+                image.apiTag=$(Build.BuildNumber)
+                image.workerTag=$(Build.BuildNumber)
+              install: true

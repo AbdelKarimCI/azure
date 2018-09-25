@@ -2,7 +2,14 @@
 
 Ce document resume les livrables principaux de la solution `azure` pour faciliter le suivi des migrations.
 
-## 2018-09-04 | HEAD
+## 2018-09-25 | HEAD
+
+### Intégration Azure DevOps, AKS et conteneurs
+- Ajout des Dockerfiles multi-stage (`deploy/docker`) et du chart Helm (`deploy/helm/facturation`) pour les déploiements sur Azure Kubernetes Service (AKS).
+- Pipeline Azure DevOps YAML (`azure-pipelines.yml`) couvrant restore/build/test, publication d'artefacts, build/push images Azure Container Registry et `helm upgrade`.
+- Documentation mise à jour (README, architecture) pour couvrir Azure DevOps (Repos, Boards, Pipelines, Artifacts), CI/CD, conteneurisation et gouvernance.
+
+## 2018-09-04 | 4b1f23c
 
 ### Migration .NET Core 2.1 & services Azure 2018
 - Passage des projets vers `netcoreapp2.1` / `netstandard2.0` (API, Worker, Domain, Data, Infrastructure) avec mises a jour EF Core 2.1.
@@ -17,4 +24,3 @@ Ce document resume les livrables principaux de la solution `azure` pour facilite
 - Creation de la solution multi-projets (Domain, Data EF Core 1.1, Infrastructure, Web API, Worker console).
 - Exposition des CRUD facturation (clients, produits, factures, details) via ASP.NET Core 1.1 + Storage Queue/WebJobs.
 - Configuration des ressources Azure via `appsettings.json` (SQL, Storage, Service Bus) et injection de repositories EF.
-
