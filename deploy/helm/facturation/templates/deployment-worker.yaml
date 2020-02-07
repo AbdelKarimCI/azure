@@ -17,6 +17,23 @@ spec:
       containers:
         - name: worker
           image: "{{ .Values.image.repository }}/worker:{{ .Values.image.workerTag }}"
+          env:
+            - name: FUNCTIONS_WORKER_RUNTIME
+              value: "dotnet"
+            - name: FacturationQueueName
+              value: {{ default "facturation-tasks" .Values.function.queueName | quote }}
+            - name: AzureQueueName
+              value: {{ default "facturation-tasks" .Values.function.queueName | quote }}
+            - name: AzureWebJobsStorage
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.queueConnectionSecret }}
+                  key: AzureWebJobsStorage
+            - name: AzureQueueStorageConnectionString
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.queueConnectionSecret }}
+                  key: AzureQueueStorageConnectionString
           envFrom:
             - secretRef:
                 name: {{ .Values.queueConnectionSecret }}

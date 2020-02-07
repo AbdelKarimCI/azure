@@ -13,3 +13,5 @@ serviceBusConnectionSecret: "facturation-servicebus"
 cosmosSecret: "facturation-cosmos"
 eventGridSecret: "facturation-eventgrid"
 keyVaultIdentity: ""
+function:
+  queueName: "facturation-tasks"

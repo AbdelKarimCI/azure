@@ -2,7 +2,14 @@
 
 Ce document resume les livrables principaux de la solution `azure` pour faciliter le suivi des migrations.
 
-## 2018-09-25 | HEAD
+## 2020-02-06 | HEAD
+
+### Azure Functions 3.0 (.NET Core 3.1) et alignement DevOps
+- Conversion du worker `BackgroundService` en Function App Azure Functions v3 (queue trigger) conservant la logique metier (Azure Search, Cosmos audit, Service Bus / Event Grid) et ajout du support configuration via DI.
+- Ajout des artefacts Functions (`host.json`, `local.settings.json`), fallback des options vers `AzureWebJobsStorage` / `FacturationQueueName` et initialisation unique des ressources Azure (`IAzureInitializable`).
+- Mise a jour des conteneurs, du chart Helm et du pipeline Azure DevOps (.NET Core SDK 3.1.101, publication package Functions, image `mcr.microsoft.com/azure-functions/dotnet:3.0`).
+
+## 2018-09-25 | 7c86c62
 
 ### Intégration Azure DevOps, AKS et conteneurs
 - Ajout des Dockerfiles multi-stage (`deploy/docker`) et du chart Helm (`deploy/helm/facturation`) pour les déploiements sur Azure Kubernetes Service (AKS).

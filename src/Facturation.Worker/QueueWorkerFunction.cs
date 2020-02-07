@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -9,85 +11,119 @@ using Facturation.Infrastructure.Audit;
 using Facturation.Infrastructure.Messaging;
 using Facturation.Infrastructure.Search;
 using Facturation.Infrastructure.Security;
+using Microsoft.Azure.WebJobs;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Microsoft.WindowsAzure.Storage;
-using Microsoft.WindowsAzure.Storage.Queue;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 namespace Facturation.Worker
 {
-    internal class QueueWorker : BackgroundService
+    public class QueueWorkerFunction
     {
-        private readonly IServiceProvider _serviceProvider;
+        private static readonly SemaphoreSlim InitializationSemaphore = new SemaphoreSlim(1, 1);
+        private static bool _resourcesInitialized;
+
+        private readonly IServiceScopeFactory _scopeFactory;
         private readonly IConfiguration _configuration;
         private readonly AzureOptions _options;
-        private readonly ILogger<QueueWorker> _logger;
-        private CloudQueue _queue;
+        private readonly ILogger<QueueWorkerFunction> _logger;
+        private readonly IReadOnlyCollection<IAzureInitializable> _initializables;
 
-        public QueueWorker(IServiceProvider serviceProvider, IConfiguration configuration, AzureOptions options, ILogger<QueueWorker> logger)
+        public QueueWorkerFunction(
+            IServiceScopeFactory scopeFactory,
+            IConfiguration configuration,
+            AzureOptions options,
+            ILogger<QueueWorkerFunction> logger,
+            IEnumerable<IAzureInitializable> initializables)
         {
-            _serviceProvider = serviceProvider ?? throw new ArgumentNullException(nameof(serviceProvider));
+            _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
             _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
             _options = options ?? throw new ArgumentNullException(nameof(options));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _initializables = (initializables ?? Array.Empty<IAzureInitializable>()).ToArray();
         }
 
-        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        [FunctionName("FacturationQueueProcessor")]
+        public async Task RunAsync(
+            [QueueTrigger("%FacturationQueueName%", Connection = "AzureWebJobsStorage")] string queueMessage,
+            CancellationToken cancellationToken)
         {
-            using (IServiceScope scope = _serviceProvider.CreateScope())
+            if (string.IsNullOrEmpty(queueMessage))
             {
-                await InitializeAzureResourcesAsync(scope.ServiceProvider).ConfigureAwait(false);
-                ConfigureRepositoryFactory(_configuration, scope.ServiceProvider);
-            }
-
-            if (string.IsNullOrEmpty(_options.QueueStorageConnectionString) || string.IsNullOrEmpty(_options.QueueName))
-            {
-                _logger.LogWarning("Azure Queue Storage non configure. Le worker se met en attente.");
-                await Task.Delay(Timeout.Infinite, stoppingToken);
+                _logger.LogWarning("Message de file vide recu. Aucun traitement effectue.");
                 return;
             }
 
-            _queue = await InitializeQueueAsync(_options).ConfigureAwait(false);
-            _logger.LogInformation("Facturation.Worker demarre.");
-
-            while (!stoppingToken.IsCancellationRequested)
+            if (string.IsNullOrEmpty(_options.QueueName))
             {
-                CloudQueueMessage message = await _queue.GetMessageAsync();
-                if (message == null)
-                {
-                    await Task.Delay(TimeSpan.FromSeconds(5), stoppingToken).ConfigureAwait(false);
-                    continue;
-                }
+                _logger.LogWarning("Azure Queue Storage non configure. Le message est ignore.");
+                return;
+            }
+
+            await EnsureAzureResourcesAsync(cancellationToken).ConfigureAwait(false);
+
+            using (IServiceScope scope = _scopeFactory.CreateScope())
+            {
+                ConfigureRepositoryFactory(_configuration, scope.ServiceProvider);
+
+                ISearchIndexer searchIndexer = scope.ServiceProvider.GetRequiredService<ISearchIndexer>();
+                IEventPublisher eventPublisher = scope.ServiceProvider.GetRequiredService<IEventPublisher>();
+                IAuditWriter auditWriter = scope.ServiceProvider.GetRequiredService<IAuditWriter>();
+                FactureRepository repository = RepositoryFactory.CreateFactureRepository();
 
                 try
                 {
-                    using (IServiceScope scope = _serviceProvider.CreateScope())
-                    {
-                        ISearchIndexer searchIndexer = scope.ServiceProvider.GetRequiredService<ISearchIndexer>();
-                        IEventPublisher eventPublisher = scope.ServiceProvider.GetRequiredService<IEventPublisher>();
-                        IAuditWriter auditWriter = scope.ServiceProvider.GetRequiredService<IAuditWriter>();
-                        FactureRepository repository = RepositoryFactory.CreateFactureRepository();
-
-                        await ProcessMessageAsync(message, repository, searchIndexer, eventPublisher, auditWriter).ConfigureAwait(false);
-                    }
+                    await ProcessMessageAsync(queueMessage, repository, searchIndexer, eventPublisher, auditWriter).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
                     _logger.LogError(ex, "Erreur traitement message");
                 }
-                finally
+            }
+        }
+
+        private async Task EnsureAzureResourcesAsync(CancellationToken cancellationToken)
+        {
+            if (_resourcesInitialized)
+            {
+                return;
+            }
+
+            await InitializationSemaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                if (_resourcesInitialized)
                 {
-                    await _queue.DeleteMessageAsync(message).ConfigureAwait(false);
+                    return;
                 }
+
+                foreach (IAzureInitializable initializable in _initializables)
+                {
+                    await initializable.InitializeAsync().ConfigureAwait(false);
+                }
+
+                _resourcesInitialized = true;
+            }
+            finally
+            {
+                InitializationSemaphore.Release();
             }
         }
 
         private static void ConfigureRepositoryFactory(IConfiguration configuration, IServiceProvider serviceProvider)
         {
+            if (configuration == null)
+            {
+                throw new ArgumentNullException(nameof(configuration));
+            }
+
+            if (serviceProvider == null)
+            {
+                throw new ArgumentNullException(nameof(serviceProvider));
+            }
+
             var options = new FacturationOptions();
             configuration.GetSection("Facturation").Bind(options);
 
@@ -106,7 +142,8 @@ namespace Facturation.Worker
                 options.ConnectionString = configuration["FACTURATION_CONNECTIONSTRING"];
             }
 
-            if (string.IsNullOrEmpty(options.ConnectionString) && !string.IsNullOrEmpty(options.ConnectionStringSecretName))
+            if (string.IsNullOrEmpty(options.ConnectionString) &&
+                !string.IsNullOrEmpty(options.ConnectionStringSecretName))
             {
                 var secretProvider = serviceProvider.GetService<ISecretProvider>();
                 if (secretProvider != null)
@@ -130,28 +167,14 @@ namespace Facturation.Worker
             RepositoryFactory.Configure(options.ConnectionString);
         }
 
-        private static async Task InitializeAzureResourcesAsync(IServiceProvider serviceProvider)
+        private static async Task ProcessMessageAsync(
+            string queueMessage,
+            FactureRepository repository,
+            ISearchIndexer searchIndexer,
+            IEventPublisher eventPublisher,
+            IAuditWriter auditWriter)
         {
-            var initializables = serviceProvider.GetServices<IAzureInitializable>();
-            foreach (IAzureInitializable initializable in initializables)
-            {
-                await initializable.InitializeAsync().ConfigureAwait(false);
-            }
-        }
-
-        private static async Task<CloudQueue> InitializeQueueAsync(AzureOptions options)
-        {
-            CloudStorageAccount account = CloudStorageAccount.Parse(options.QueueStorageConnectionString);
-            CloudQueueClient client = account.CreateCloudQueueClient();
-            CloudQueue queue = client.GetQueueReference(options.QueueName.ToLowerInvariant());
-            await queue.CreateIfNotExistsAsync().ConfigureAwait(false);
-            return queue;
-        }
-
-        private static async Task ProcessMessageAsync(CloudQueueMessage message, FactureRepository repository, ISearchIndexer searchIndexer, IEventPublisher eventPublisher, IAuditWriter auditWriter)
-        {
-            string json = Encoding.UTF8.GetString(Convert.FromBase64String(message.AsString));
-            JObject content = JObject.Parse(json);
+            JObject content = ParseMessage(queueMessage);
             string type = content.Value<string>("type");
 
             switch (type)
@@ -166,7 +189,12 @@ namespace Facturation.Worker
                         await searchIndexer.IndexFactureAsync(facture).ConfigureAwait(false);
                         var payload = new { facture.Numero, facture.TotalHT };
                         await eventPublisher.PublishAsync("InvoiceProcessed", JsonConvert.SerializeObject(payload)).ConfigureAwait(false);
-                        await auditWriter.WriteAsync("factures-worker", new { type = "InvoiceProcessed", factureNumero = facture.Numero, facture.TotalHT }).ConfigureAwait(false);
+                        await auditWriter.WriteAsync("factures-worker", new
+                        {
+                            type = "InvoiceProcessed",
+                            factureNumero = facture.Numero,
+                            facture.TotalHT
+                        }).ConfigureAwait(false);
                     }
                     break;
                 }
@@ -192,6 +220,23 @@ namespace Facturation.Worker
                     await auditWriter.WriteAsync("factures-worker", new { type = "UnknownMessage", payload = content }).ConfigureAwait(false);
                     break;
                 }
+            }
+        }
+
+        private static JObject ParseMessage(string queueMessage)
+        {
+            try
+            {
+                return JObject.Parse(queueMessage);
+            }
+            catch (JsonReaderException)
+            {
+                string decoded = Encoding.UTF8.GetString(Convert.FromBase64String(queueMessage));
+                return JObject.Parse(decoded);
+            }
+            catch (FormatException ex)
+            {
+                throw new InvalidOperationException("Message de file invalide : impossible de l'interpreter comme JSON.", ex);
             }
         }
     }

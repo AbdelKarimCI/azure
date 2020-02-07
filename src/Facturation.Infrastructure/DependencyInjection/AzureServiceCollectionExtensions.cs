@@ -26,6 +26,40 @@ namespace Facturation.Infrastructure.DependencyInjection
 
             var options = new AzureOptions();
             configuration.GetSection("Azure").Bind(options);
+
+            if (string.IsNullOrEmpty(options.QueueStorageConnectionString))
+            {
+                string queueStorage = configuration["AzureQueueStorageConnectionString"];
+                if (string.IsNullOrEmpty(queueStorage))
+                {
+                    queueStorage = configuration["AzureWebJobsStorage"];
+                }
+
+                if (!string.IsNullOrEmpty(queueStorage))
+                {
+                    options.QueueStorageConnectionString = queueStorage;
+                }
+            }
+
+            if (string.IsNullOrEmpty(options.QueueName))
+            {
+                string queueName = configuration["AzureQueueName"];
+                if (string.IsNullOrEmpty(queueName))
+                {
+                    queueName = configuration["Azure__QueueName"];
+                }
+
+                if (!string.IsNullOrEmpty(queueName))
+                {
+                    options.QueueName = queueName;
+                }
+            }
+
+            if (string.IsNullOrEmpty(options.BlobStorageConnectionString) &&
+                !string.IsNullOrEmpty(options.QueueStorageConnectionString))
+            {
+                options.BlobStorageConnectionString = options.QueueStorageConnectionString;
+            }
             services.AddSingleton(options);
 
             if (!string.IsNullOrEmpty(options.BlobStorageConnectionString) &&

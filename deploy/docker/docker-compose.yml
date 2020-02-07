@@ -24,7 +24,12 @@ services:
       dockerfile: deploy/docker/worker/Dockerfile
     image: facturation/worker:latest
     environment:
+      - FUNCTIONS_WORKER_RUNTIME=dotnet
       - Azure__QueueStorageConnectionString=
+      - AzureQueueStorageConnectionString=
+      - AzureWebJobsStorage=
+      - FacturationQueueName=facturation-tasks
+      - AzureQueueName=facturation-tasks
       - Azure__ServiceBusConnectionString=
       - Azure__EventGridTopicEndpoint=
       - Azure__EventGridTopicKey=

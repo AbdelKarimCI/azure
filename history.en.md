@@ -2,7 +2,14 @@
 
 This file highlights the key milestones for the `azure` solution.
 
-## 2018-09-25 | HEAD
+## 2020-02-06 | HEAD
+
+### Azure Functions 3.0 (.NET Core 3.1) upgrade
+- Replaced the .NET Generic Host worker with an Azure Functions v3 queue trigger while preserving the business workflow (Azure Search indexing, Cosmos audit, Event Grid / Service Bus fan-out).
+- Added Functions artefacts (`host.json`, `local.settings.json`) and configuration fallbacks to `AzureWebJobsStorage` / `FacturationQueueName`, including a shared `IAzureInitializable` bootstrap.
+- Updated containers, Helm chart and Azure DevOps pipeline (installs .NET Core SDK 3.1.101, publishes the Functions package, builds the `mcr.microsoft.com/azure-functions/dotnet:3.0` image).
+
+## 2018-09-25 | 7c86c62
 
 ### Azure DevOps, containers & AKS rollout
 - Added multi-stage Dockerfiles (`deploy/docker`) and Helm chart (`deploy/helm/facturation`) for Azure Kubernetes Service deployments.
