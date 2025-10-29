@@ -11,7 +11,7 @@ using Facturation.Infrastructure.Audit;
 using Facturation.Infrastructure.Messaging;
 using Facturation.Infrastructure.Search;
 using Facturation.Infrastructure.Security;
-using Microsoft.Azure.WebJobs;
+using Microsoft.Azure.Functions.Worker;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -45,7 +45,7 @@ namespace Facturation.Worker
             _initializables = (initializables ?? Array.Empty<IAzureInitializable>()).ToArray();
         }
 
-        [FunctionName("FacturationQueueProcessor")]
+        [Function("FacturationQueueProcessor")]
         public async Task RunAsync(
             [QueueTrigger("%FacturationQueueName%", Connection = "AzureWebJobsStorage")] string queueMessage,
             CancellationToken cancellationToken)
@@ -71,11 +71,11 @@ namespace Facturation.Worker
                 ISearchIndexer searchIndexer = scope.ServiceProvider.GetRequiredService<ISearchIndexer>();
                 IEventPublisher eventPublisher = scope.ServiceProvider.GetRequiredService<IEventPublisher>();
                 IAuditWriter auditWriter = scope.ServiceProvider.GetRequiredService<IAuditWriter>();
-                FactureRepository repository = RepositoryFactory.CreateFactureRepository();
+                IFactureProvider factureProvider = scope.ServiceProvider.GetRequiredService<IFactureProvider>();
 
                 try
                 {
-                    await ProcessMessageAsync(queueMessage, repository, searchIndexer, eventPublisher, auditWriter).ConfigureAwait(false);
+                    await ProcessMessageAsync(queueMessage, factureProvider, searchIndexer, eventPublisher, auditWriter).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
@@ -169,7 +169,7 @@ namespace Facturation.Worker
 
         private static async Task ProcessMessageAsync(
             string queueMessage,
-            FactureRepository repository,
+            IFactureProvider factureProvider,
             ISearchIndexer searchIndexer,
             IEventPublisher eventPublisher,
             IAuditWriter auditWriter)
@@ -183,7 +183,7 @@ namespace Facturation.Worker
                 case "recalculate-total":
                 {
                     string numero = content.Value<string>("factureNumero");
-                    Facture facture = repository.GetByNumero(numero);
+                    Facture facture = await factureProvider.GetFactureAsync(numero).ConfigureAwait(false);
                     if (facture != null)
                     {
                         await searchIndexer.IndexFactureAsync(facture).ConfigureAwait(false);

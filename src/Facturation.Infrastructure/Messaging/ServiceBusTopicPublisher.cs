@@ -1,16 +1,17 @@
 using System;
 using System.Text;
 using System.Threading.Tasks;
-using Microsoft.Azure.ServiceBus;
+using Azure.Messaging.ServiceBus;
 
 namespace Facturation.Infrastructure.Messaging
 {
     /// <summary>
     /// Publication Service Bus via le SDK .NET Standard (>= 2018).
     /// </summary>
-    public class ServiceBusTopicPublisher : IEventPublisher, IDisposable
+    public class ServiceBusTopicPublisher : IEventPublisher, IAsyncDisposable, IDisposable
     {
-        private readonly TopicClient _topicClient;
+        private readonly ServiceBusClient _client;
+        private readonly ServiceBusSender _sender;
 
         public ServiceBusTopicPublisher(string connectionString, string topicName)
         {
@@ -24,12 +25,8 @@ namespace Facturation.Infrastructure.Messaging
                 throw new ArgumentNullException(nameof(topicName));
             }
 
-            ServiceBusConnectionStringBuilder builder = new ServiceBusConnectionStringBuilder(connectionString)
-            {
-                EntityPath = topicName
-            };
-
-            _topicClient = new TopicClient(builder, RetryPolicy.Default);
+            _client = new ServiceBusClient(connectionString);
+            _sender = _client.CreateSender(topicName);
         }
 
         public ServiceBusTopicPublisher(string serviceBusNamespace, string topicName, string keyName, string key)
@@ -44,17 +41,17 @@ namespace Facturation.Infrastructure.Messaging
                 throw new ArgumentNullException(nameof(payload));
             }
 
-            var message = new Message(Encoding.UTF8.GetBytes(payload))
+            ServiceBusMessage message = new ServiceBusMessage(Encoding.UTF8.GetBytes(payload))
             {
                 ContentType = "application/json"
             };
 
             if (!string.IsNullOrEmpty(subject))
             {
-                message.Label = subject;
+                message.Subject = subject;
             }
 
-            await _topicClient.SendAsync(message).ConfigureAwait(false);
+            await _sender.SendMessageAsync(message).ConfigureAwait(false);
         }
 
         private static string BuildConnectionString(string serviceBusNamespace, string keyName, string key)
@@ -77,9 +74,21 @@ namespace Facturation.Infrastructure.Messaging
             return $"Endpoint=sb://{serviceBusNamespace}.servicebus.windows.net/;SharedAccessKeyName={keyName};SharedAccessKey={key}";
         }
 
-        public void Dispose()
+        public ValueTask DisposeAsync() => DisposeAsyncCore();
+
+        private async ValueTask DisposeAsyncCore()
         {
-            _topicClient?.CloseAsync().GetAwaiter().GetResult();
+            if (_sender != null)
+            {
+                await _sender.DisposeAsync().ConfigureAwait(false);
+            }
+
+            if (_client != null)
+            {
+                await _client.DisposeAsync().ConfigureAwait(false);
+            }
         }
+
+        public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
     }
 }

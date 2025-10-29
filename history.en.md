@@ -2,7 +2,15 @@
 
 This file highlights the key milestones for the `azure` solution.
 
-## 2020-02-06 | HEAD
+## 2025-10-28 | HEAD
+
+### Azure Functions .NET 8 (isolated) & Track 2 SDKs
+- Migrated `Facturation.Worker` to Azure Functions v4 isolated worker (.NET 8) with a `Program.cs` host and removal of `FunctionsStartup`.
+- Swapped legacy Azure SDKs for Track 2 equivalents (`Azure.Storage.Blobs`, `Azure.Storage.Queues`, `Azure.Messaging.ServiceBus`) while keeping the shared `IAzureInitializable` bootstrap.
+- Introduced an `IFactureProvider` abstraction plus the `Facturation.Worker.IntegrationTests` project that exercises the end-to-end queue processing path (search, audit, events).
+- Added a GitHub Actions workflow targeting .NET 8 to restore, build and run the integration tests (publishing TRX artifacts).
+
+## 2020-02-06 | 03d9c6b
 
 ### Azure Functions 3.0 (.NET Core 3.1) upgrade
 - Replaced the .NET Generic Host worker with an Azure Functions v3 queue trigger while preserving the business workflow (Azure Search indexing, Cosmos audit, Event Grid / Service Bus fan-out).

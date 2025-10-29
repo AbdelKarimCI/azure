@@ -2,8 +2,8 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Threading.Tasks;
-using Microsoft.WindowsAzure.Storage;
-using Microsoft.WindowsAzure.Storage.Blob;
+using Azure.Storage.Blobs;
+using Azure.Storage.Blobs.Models;
 
 namespace Facturation.Infrastructure.Storage
 {
@@ -12,7 +12,7 @@ namespace Facturation.Infrastructure.Storage
     /// </summary>
     public class AzureAttachmentStorage : IAttachmentStorage, IAzureInitializable
     {
-        private readonly CloudBlobContainer _container;
+        private readonly BlobContainerClient _container;
 
         public AzureAttachmentStorage(string connectionString, string containerName)
         {
@@ -26,19 +26,13 @@ namespace Facturation.Infrastructure.Storage
                 throw new ArgumentNullException(nameof(containerName));
             }
 
-            CloudStorageAccount account = CloudStorageAccount.Parse(connectionString);
-            CloudBlobClient client = account.CreateCloudBlobClient();
-            _container = client.GetContainerReference(containerName.ToLowerInvariant());
+            _container = new BlobContainerClient(connectionString, containerName.ToLowerInvariant());
         }
 
         public async Task InitializeAsync()
         {
-            await _container.CreateIfNotExistsAsync();
-            BlobContainerPermissions permissions = new BlobContainerPermissions
-            {
-                PublicAccess = BlobContainerPublicAccessType.Off
-            };
-            await _container.SetPermissionsAsync(permissions);
+            await _container.CreateIfNotExistsAsync(PublicAccessType.None).ConfigureAwait(false);
+            await _container.SetAccessPolicyAsync(PublicAccessType.None).ConfigureAwait(false);
         }
 
         public async Task<string> UploadAsync(string factureNumero, string fileName, Stream content)
@@ -59,8 +53,8 @@ namespace Facturation.Infrastructure.Storage
             }
 
             string blobName = BuildBlobName(factureNumero, fileName);
-            CloudBlockBlob blob = _container.GetBlockBlobReference(blobName);
-            await blob.UploadFromStreamAsync(content);
+            BlobClient blob = _container.GetBlobClient(blobName);
+            await blob.UploadAsync(content, overwrite: true).ConfigureAwait(false);
             return blob.Uri.ToString();
         }
 
@@ -77,9 +71,9 @@ namespace Facturation.Infrastructure.Storage
             }
 
             string blobName = BuildBlobName(factureNumero, fileName);
-            CloudBlockBlob blob = _container.GetBlockBlobReference(blobName);
+            BlobClient blob = _container.GetBlobClient(blobName);
             MemoryStream stream = new MemoryStream();
-            await blob.DownloadToStreamAsync(stream);
+            await blob.DownloadToAsync(stream).ConfigureAwait(false);
             stream.Position = 0;
             return stream;
         }

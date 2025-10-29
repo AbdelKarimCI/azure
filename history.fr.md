@@ -2,7 +2,15 @@
 
 Ce document resume les livrables principaux de la solution `azure` pour faciliter le suivi des migrations.
 
-## 2020-02-06 | HEAD
+## 2025-10-28 | HEAD
+
+### Azure Functions .NET 8 isolees et SDK Track 2
+- Passage du projet `Facturation.Worker` vers Azure Functions v4 en mode isole (.NET 8) avec point d'entree `Program.cs` et abandon de `FunctionsStartup`.
+- Migration vers les SDK Azure Track 2 : `Azure.Storage.Blobs`, `Azure.Storage.Queues`, `Azure.Messaging.ServiceBus`, tout en conservant l'initialisation unique des ressources (`IAzureInitializable`).
+- Injection d'un `IFactureProvider` et ajout d'un projet `Facturation.Worker.IntegrationTests` validant le traitement queue -> recherche/audit/evenements.
+- Nouveau workflow GitHub Actions ciblant .NET 8 pour restaurer, compiler et executer les tests d'integration (publication TRX).
+
+## 2020-02-06 | 03d9c6b
 
 ### Azure Functions 3.0 (.NET Core 3.1) et alignement DevOps
 - Conversion du worker `BackgroundService` en Function App Azure Functions v3 (queue trigger) conservant la logique metier (Azure Search, Cosmos audit, Service Bus / Event Grid) et ajout du support configuration via DI.

@@ -2,7 +2,15 @@
 
 هذا المستند يلخص المحطات الرئيسية لحل `azure` ليسهل تتبع التحديثات.
 
-## 2020-02-06 | HEAD
+## 2025-10-28 | HEAD
+
+### Azure Functions مع .NET 8 معزول وحزم Track 2
+- ترقية مشروع `Facturation.Worker` إلى Azure Functions v4 بالوضع المعزول (.NET 8) مع نقطة دخول `Program.cs` والاستغناء عن `FunctionsStartup`.
+- استبدال مكتبات Azure القديمة بحزم Track 2 (`Azure.Storage.Blobs`, `Azure.Storage.Queues`, `Azure.Messaging.ServiceBus`) مع الحفاظ على تهيئة الموارد المشتركة عبر `IAzureInitializable`.
+- إضافة واجهة `IFactureProvider` وإطلاق مشروع الاختبارات `Facturation.Worker.IntegrationTests` للتحقق من رحلة الرسالة (طابور -> بحث -> تدقيق -> أحداث).
+- إنشاء سير عمل GitHub Actions يستهدف .NET 8 لتنفيذ restore/build/test وإرفاق ملفات TRX.
+
+## 2020-02-06 | 03d9c6b
 
 ### ترقية Azure Functions 3.0 (NET Core 3.1) ومواءمة مسار DevOps
 - تحويل العامل `BackgroundService` إلى تطبيق Azure Functions v3 بمشغل قائمة انتظار مع الحفاظ على منطق الأعمال (فهرسة Azure Search، تدقيق Cosmos، النشر عبر Service Bus وEvent Grid) وإعادة توصيل الاعتماد على DI.

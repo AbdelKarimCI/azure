@@ -1,8 +1,7 @@
 using System;
-using System.Text;
 using System.Threading.Tasks;
-using Microsoft.WindowsAzure.Storage;
-using Microsoft.WindowsAzure.Storage.Queue;
+using Azure.Storage.Queues;
+using Azure.Storage.Queues.Models;
 
 namespace Facturation.Infrastructure.Messaging
 {
@@ -11,7 +10,7 @@ namespace Facturation.Infrastructure.Messaging
     /// </summary>
     public class AzureQueueDispatcher : IQueueDispatcher, IAzureInitializable
     {
-        private readonly CloudQueue _queue;
+        private readonly QueueClient _queue;
 
         public AzureQueueDispatcher(string connectionString, string queueName)
         {
@@ -25,9 +24,10 @@ namespace Facturation.Infrastructure.Messaging
                 throw new ArgumentNullException(nameof(queueName));
             }
 
-            CloudStorageAccount account = CloudStorageAccount.Parse(connectionString);
-            CloudQueueClient client = account.CreateCloudQueueClient();
-            _queue = client.GetQueueReference(queueName.ToLowerInvariant());
+            _queue = new QueueClient(
+                connectionString,
+                queueName.ToLowerInvariant(),
+                new QueueClientOptions { MessageEncoding = QueueMessageEncoding.Base64 });
         }
 
         public Task InitializeAsync()
@@ -42,8 +42,7 @@ namespace Facturation.Infrastructure.Messaging
                 throw new ArgumentNullException(nameof(message));
             }
 
-            CloudQueueMessage queueMessage = new CloudQueueMessage(Convert.ToBase64String(Encoding.UTF8.GetBytes(message)));
-            return _queue.AddMessageAsync(queueMessage);
+            return _queue.SendMessageAsync(message);
         }
     }
 }
